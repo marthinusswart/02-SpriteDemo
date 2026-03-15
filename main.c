@@ -67,8 +67,12 @@ const UWORD colorWhite = 0xfff;
 
 #define __chip __attribute__((section(".MEMF_CHIP")))
 
+const UWORD nemo_palette[] = {
+	0x0672, 0x0100, 0x0fff, 0x0d40};
+
 static UWORD __chip coplist[] = {
-	COP_MOVE(FMODE, 0), // set fetch mode = 0
+	// COP_MOVE(FMODE, 0), // set fetch mode = 0
+	COP_MOVE(BPLCON0, BPLCON0_COMPOSITE_COLOR | BPLCON0_NUM_BITPLANES(5)),
 
 	// sprites first
 	COP_MOVE(SPR0PTH, 0), COP_MOVE(SPR0PTL, 0),
@@ -111,7 +115,23 @@ static UWORD __chip coplist[] = {
 	// COP_MOVE(BPL2PTH, 0), COP_MOVE(BPL2PTL, 0),
 	// COP_MOVE(BPL3PTH, 0), COP_MOVE(BPL3PTL, 0),
 
-	COP_MOVE(BPLCON0, BPLCON0_COMPOSITE_COLOR | BPLCON0_NUM_BITPLANES(5)),
+	// Sprite color register mapping:
+	// Sprite 0 & 1 use: COLOR16(transparent), COLOR17, COLOR18, COLOR19
+	// Sprite 2 & 3 use: COLOR20(transparent), COLOR21, COLOR22, COLOR23
+	// Sprite 4 & 5 use: COLOR24(transparent), COLOR25, COLOR26, COLOR27
+	// Sprite 6 & 7 use: COLOR28(transparent), COLOR29, COLOR30, COLOR31
+	// Each sprite has 2 bitplanes = 4 colors (00=transparent, 01, 10, 11)
+
+	// Set colors for sprite 0 (nemo)
+	// COP_MOVE(COLOR17, nemo_palette[1]),
+	// COP_MOVE(COLOR18, nemo_palette[2]),
+	// COP_MOVE(COLOR19, nemo_palette[3]),
+
+	// Set colors for sprite 2 (nemo2) - without these, sprite 2 uses undefined colors
+	// COP_MOVE(COLOR21, nemo_palette[1]),
+	// COP_MOVE(COLOR22, nemo_palette[2]),
+	// COP_MOVE(COLOR23, nemo_palette[3]),
+
 	COP_MOVE(COLOR00, colorRed),
 	0x7c07, 0xfffe, // wait for 1/3 (0x07, 0x7c)
 	COP_MOVE(COLOR00, colorWhite),
@@ -130,6 +150,30 @@ static UWORD __chip coplist[] = {
 	COP_WAIT_END};
 
 static UWORD __chip nemo_data[] = {
+	0x0008, 0x0000,
+	0x0300, 0x0000,
+	0x1f80, 0x1fe0,
+	0x6f30, 0x7ff0,
+	0xec78, 0xdff8,
+	0x6e78, 0x7dfc,
+	0x1ef7, 0x1bfe,
+	0x0ee7, 0x07fe,
+	0x0466, 0x0004,
+	0x0000, 0x0000};
+
+static UWORD __chip nemo_data2[] = {
+	0x0008, 0x0000,
+	0x0300, 0x0000,
+	0x1f80, 0x1fe0,
+	0x6f30, 0x7ff0,
+	0xec78, 0xdff8,
+	0x6e78, 0x7dfc,
+	0x1ef7, 0x1bfe,
+	0x0ee7, 0x07fe,
+	0x0466, 0x0004,
+	0x0000, 0x0000};
+
+static UWORD __chip nemo_data3[] = {
 	0x0008, 0x0000,
 	0x0300, 0x0000,
 	0x1f80, 0x1fe0,
@@ -613,8 +657,9 @@ int main()
 	*copPtr++ = offsetof(struct Custom, bplcon1); // scrolling
 	scroll = copPtr;
 	*copPtr++ = 0;
-	*copPtr++ = offsetof(struct Custom, bplcon2); // playfied priority
-	*copPtr++ = 1 << 6;							  // 0x24;			//Sprites have priority over playfields
+	*copPtr++ = offsetof(struct Custom, bplcon2); // playfield priority
+	*copPtr++ = 0x0024;							  // Sprites in front of playfield (including blitted bob)
+	// *copPtr++ = 0x0040;						  // Sprites behind playfield (sprite goes behind blitted bob)
 
 	const USHORT lineSize = 320 / 8;
 
@@ -638,13 +683,50 @@ int main()
 	*copPtr++ = offsetof(struct Custom, copjmp2);
 	*copPtr++ = 0x7fff;
 
+	// point sprites 0-7 to nothing
+	for (int i = 0; i < 8; i++)
+	{
+		coplist[COPLIST_IDX_SPR0_PTH_VALUE + i * 4] = (((ULONG)NULL_SPRITE_DATA) >> 16) & 0xffff;
+		coplist[COPLIST_IDX_SPR0_PTH_VALUE + i * 4 + 2] = ((ULONG)NULL_SPRITE_DATA) & 0xffff;
+	}
+
+	// Set SPRITE DATA START
+	// now point sprite 0 to the nemo data
+	coplist[COPLIST_IDX_SPR0_PTH_VALUE] = (((ULONG)nemo_data) >> 16) & 0xffff;
+	coplist[COPLIST_IDX_SPR0_PTH_VALUE + 2] = ((ULONG)nemo_data) & 0xffff;
+
+	// now point sprite 1 to the nemo_data3
+	coplist[COPLIST_IDX_SPR0_PTH_VALUE + 1 * 4] = (((ULONG)nemo_data2) >> 16) & 0xffff;
+	coplist[COPLIST_IDX_SPR0_PTH_VALUE + 1 * 4 + 2] = ((ULONG)nemo_data3) & 0xffff;
+
+	// now point sprite 2 to the nemo_data2
+	coplist[COPLIST_IDX_SPR0_PTH_VALUE + 2 * 4] = (((ULONG)nemo_data2) >> 16) & 0xffff;
+	coplist[COPLIST_IDX_SPR0_PTH_VALUE + 2 * 4 + 2] = ((ULONG)nemo_data2) & 0xffff;
+
+	// set sprite color
+	// for (int i = 1; i < 4; i++)
+	// {
+	// 	coplist[COPLIST_IDX_COLOR00_VALUE + ((16 + i) << 1)] = nemo_palette[i];
+	// }
+
+	// and set the sprite positions
+	UWORD nemo_x = 180, nemo_y = 160, nemo_height = 8;
+	set_sprite_pos(nemo_data, nemo_x, nemo_y, nemo_y + nemo_height);
+
+	UWORD nemo2_x = 180, nemo2_y = 180;
+	set_sprite_pos(nemo_data2, nemo2_x, nemo2_y, nemo2_y + nemo_height);
+
+	UWORD nemo3_x = 180, nemo3_y = 200;
+	set_sprite_pos(nemo_data3, nemo3_x, nemo3_y, nemo3_y + nemo_height);
+	// SET SPRITE DATA END
+
 	custom->cop1lc = (ULONG)copper1;
 	// custom->cop2lc = (ULONG)copper2;
 	custom->cop2lc = (ULONG)coplist;
 
 	custom->dmacon = DMAF_BLITTER; // disable blitter dma for copjmp bug
 	custom->copjmp1 = 0x7fff;	   // start coppper
-	custom->dmacon = DMAF_SETCLR | DMAF_MASTER | DMAF_RASTER | DMAF_COPPER | DMAF_BLITTER;
+	custom->dmacon = DMAF_SETCLR | DMAF_MASTER | DMAF_RASTER | DMAF_COPPER | DMAF_BLITTER | DMAF_SPRITE;
 
 	// DEMO
 	SetInterruptHandler((APTR)interruptHandler);
@@ -654,13 +736,7 @@ int main()
 #endif
 
 	custom->intreq = (1 << INTB_VERTB); // reset vbl req
-
-	// point sprites 0-7 to nothing
-	for (int i = 0; i < 8; i++)
-	{
-		coplist[COPLIST_IDX_SPR0_PTH_VALUE + i * 4] = (((ULONG)NULL_SPRITE_DATA) >> 16) & 0xffff;
-		coplist[COPLIST_IDX_SPR0_PTH_VALUE + i * 4 + 2] = ((ULONG)NULL_SPRITE_DATA) & 0xffff;
-	}
+	int f3 = 1;
 
 	while (!MouseLeft())
 	{
@@ -687,6 +763,26 @@ int main()
 		// debug_filled_rect(f + 100, 200 * 2, f + 400, 220 * 2, 0x0000ff00); // 0x00RRGGBB
 		// debug_rect(f + 90, 190 * 2, f + 400, 220 * 2, 0x000000ff);		   // 0x00RRGGBB
 		// debug_text(f + 130, 209 * 2, "This is a WinUAE debug overlay", 0x00ff00ff);
+
+		int f2 = f % 2;
+		int f4 = f * 2;
+		if (f4 > 200)
+		{
+			f4 = 1;
+		}
+
+		if (f2 == 0)
+		{
+			set_sprite_pos(nemo_data, nemo_x + f3, nemo_y, nemo_y + nemo_height);
+			f3 += 1;
+			if (f3 > 200)
+			{
+				f3 = 1;
+			}
+		}
+
+		set_sprite_pos(nemo_data2, nemo2_x + f, nemo2_y, nemo2_y + nemo_height);
+		set_sprite_pos(nemo_data3, nemo3_x + f4, nemo3_y, nemo3_y + nemo_height);
 	}
 
 #ifdef MUSIC
